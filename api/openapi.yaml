@@ -1,0 +1,268 @@
+openapi: 3.1.0
+info:
+  title: Šank sales-service API
+  version: 0.1.0
+  description: |
+    Sales recorded at the till of one tenant (a customer company).
+
+    Every recorded sale also publishes a `sales.completed` event, described in
+    [api/events](events/README.md), so inventory can deduct the ingredients.
+
+    Every API request needs the `X-Tenant-ID` header until login with Keycloak
+    is in place; then the tenant will come from the access token instead.
+    Errors use the problem details format (RFC 9457).
+
+servers:
+  - url: http://localhost:8082
+    description: Local (go run, or kubectl port-forward)
+
+# No login yet: the tenant comes from the X-Tenant-ID header. Keycloak will
+# add a bearer token security scheme here.
+security: []
+
+tags:
+  - name: sales
+    description: What was sold, where, and at what price.
+
+paths:
+  /sales:
+    parameters:
+      - $ref: "#/components/parameters/TenantID"
+    post:
+      operationId: createSale
+      tags: [sales]
+      summary: Record a sale
+      description: |
+        Records one sale at one location. For each product, sales asks
+        catalog for its current price and recipe version and stores them with
+        the sale, so later menu or recipe changes don't change this sale.
+
+        The sale and its `sales.completed` event are saved in one
+        transaction: when this returns 201, the event will be published, even
+        if NATS or inventory is down right now.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewSale"
+            example:
+              locationId: 0193f3c2-5555-7000-8000-000000000001
+              lines:
+                - productId: 0193f3c2-3333-7000-8000-000000000001
+                  quantity: 2
+      responses:
+        "201":
+          description: The recorded sale.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Sale"
+              example:
+                id: 0193f3c2-6666-7000-8000-000000000001
+                locationId: 0193f3c2-5555-7000-8000-000000000001
+                lines:
+                  - productId: 0193f3c2-3333-7000-8000-000000000001
+                    quantity: 2
+                    unitPriceCents: 350
+                    recipeVersion: 1
+                totalCents: 700
+                createdAt: "2026-12-15T10:30:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          description: |
+            The sale breaks a rule, for example a quantity of 0, or a product
+            that doesn't exist or has no recipe yet.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                title: Unprocessable Entity
+                status: 422
+                detail: "product 0193f3c2-3333-7000-8000-000000000001 has no recipe"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Catalog can't be reached, so the prices and recipe versions are unknown. Try again.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                title: Service Unavailable
+                status: 503
+                detail: the catalog is unavailable; try again
+    get:
+      operationId: listSales
+      tags: [sales]
+      summary: List the tenant's sales
+      description: The most recent sales, newest first.
+      parameters:
+        - name: locationId
+          in: query
+          required: false
+          description: Only sales at this location.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          required: false
+          description: How many sales to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: The sales.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SaleList"
+              example:
+                items:
+                  - id: 0193f3c2-6666-7000-8000-000000000001
+                    locationId: 0193f3c2-5555-7000-8000-000000000001
+                    lines:
+                      - productId: 0193f3c2-3333-7000-8000-000000000001
+                        quantity: 2
+                        unitPriceCents: 350
+                        recipeVersion: 1
+                    totalCents: 700
+                    createdAt: "2026-12-15T10:30:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  parameters:
+    TenantID:
+      name: X-Tenant-ID
+      in: header
+      required: true
+      description: |
+        The tenant (customer company) the request acts for, as a UUID in its
+        usual 36-character form. Temporary: replaced by the access token once
+        Keycloak is in place.
+      schema:
+        type: string
+        format: uuid
+      example: 0193f3c2-1111-7000-8000-00000000000a
+
+  schemas:
+    NewSale:
+      type: object
+      additionalProperties: false
+      required: [locationId, lines]
+      properties:
+        locationId:
+          type: string
+          format: uuid
+          description: The bar or café where the sale happened.
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: Each product at most once.
+          items:
+            type: object
+            additionalProperties: false
+            required: [productId, quantity]
+            properties:
+              productId:
+                type: string
+                format: uuid
+                description: A product from catalog-service.
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 1000
+
+    Sale:
+      type: object
+      required: [id, locationId, lines, totalCents, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: A UUIDv7, so ids sort by creation time.
+        locationId:
+          type: string
+          format: uuid
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/SaleLine"
+        totalCents:
+          type: integer
+          description: The sum of quantity × unitPriceCents over all lines.
+        createdAt:
+          type: string
+          format: date-time
+
+    SaleLine:
+      type: object
+      required: [productId, quantity, unitPriceCents, recipeVersion]
+      properties:
+        productId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+        unitPriceCents:
+          type: integer
+          description: The product's menu price when it was sold, in cents.
+        recipeVersion:
+          type: integer
+          minimum: 1
+          description: The product's recipe version when it was sold. Inventory deducts the ingredients of this version.
+
+    SaleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Sale"
+
+    Problem:
+      type: object
+      description: An error, in the problem details format (RFC 9457).
+      required: [title, status, detail]
+      properties:
+        title:
+          type: string
+          description: The HTTP status text.
+        status:
+          type: integer
+        detail:
+          type: string
+          description: What went wrong, readable by a person.
+
+  responses:
+    BadRequest:
+      description: The X-Tenant-ID header is missing or invalid, or the body or a query parameter isn't valid.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            title: Bad Request
+            status: 400
+            detail: the X-Tenant-ID header is required
+    InternalError:
+      description: Something failed on our side. The details are in the service log.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            title: Internal Server Error
+            status: 500
+            detail: something went wrong; try again later

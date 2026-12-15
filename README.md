@@ -4,11 +4,25 @@
 
 ## Running
 
+The service needs PostgreSQL. Start one in Docker, then apply the migrations and run the service:
+
 ```sh
+docker run -d --name sales-db -p 5434:5432 \
+  -e POSTGRES_USER=sales -e POSTGRES_PASSWORD=sales -e POSTGRES_DB=sales_db \
+  postgres:19-alpine
+go run ./cmd/api migrate
 go run ./cmd/api
 ```
 
-The server listens on port `8082` and logs JSON to stdout. Stop it with Ctrl+C: it finishes in-flight requests before exiting.
+The container uses port `5434` on your machine, so it doesn't clash with a Postgres you may have
+installed (`5432`) or with catalog-service's container (`5433`). The default `DATABASE_URL` points
+at it. Stop it with `docker stop sales-db` and start it again with `docker start sales-db`; the
+data stays until you `docker rm` it.
+
+The server listens on port `8082` and logs JSON to stdout. Stop it with Ctrl+C: it finishes in-flight requests before exiting. A second Ctrl+C stops it immediately.
+
+It also starts while the database is down: `/health/ready` then answers `503` with the database
+error, and turns `200` as soon as the database is back.
 
 ## Configuration
 
@@ -19,6 +33,7 @@ Settings come from environment variables. Every one is optional and has a workin
 | `PORT`             | `8082`  | HTTP port for the API, health checks and metrics        |
 | `LOG_LEVEL`        | `info`  | Minimum log level: `debug`, `info`, `warn` or `error`   |
 | `SHUTDOWN_TIMEOUT` | `10s`   | How long in-flight requests get to finish after SIGTERM |
+| `DATABASE_URL`     | `postgres://sales:sales@localhost:5434/sales_db?sslmode=disable` | PostgreSQL connection URL. It holds the password, so it's never logged. |
 
 [.env.example](.env.example) lists them. For example:
 
@@ -26,7 +41,7 @@ Settings come from environment variables. Every one is optional and has a workin
 PORT=9090 LOG_LEVEL=debug go run ./cmd/api
 ```
 
-To add a setting, add a field to `Config` in [internal/config/config.go](internal/config/config.go) and one `read(...)` line in `FromLookup`, then document it here and in `.env.example`.
+To add a setting, add a field to `Config` in [internal/config/config.go](internal/config/config.go) and one `read(...)` line in `FromLookup` (`readSecret(...)` if the value holds a password), then document it here and in `.env.example`.
 
 ## Logs
 
@@ -68,15 +83,33 @@ Every request is logged with its method, path, route, status and duration. Healt
 ## Layout
 
 ```text
-cmd/api/              main: config, logger, wiring, signal handling
-internal/config/      environment variables -> Config
-internal/web/httpapi/ routes, health, metrics, request logging, server lifecycle
+cmd/api/                    main: config, logger, wiring, signal handling, the migrate command
+internal/config/            environment variables -> Config
+internal/tenant/            the current request's tenant, carried in its context
+internal/adapters/postgres/ connection pool and migration runner
+internal/web/httpapi/       routes, tenant header, problem responses, health, metrics, server lifecycle
+migrations/                 SQL schema changes, embedded in the binary (see its README)
+api/                        contracts: openapi.yaml for REST, events/ for the NATS events
 ```
 
-Business code will go in `internal/domain` and `internal/usecase`, and PostgreSQL/NATS code in `internal/adapters`, as described in the platform [development guide](https://github.com/Sanki-funky/platform/blob/main/docs/development.md).
+Business code will go in `internal/domain` and `internal/usecase`, repositories in `internal/adapters/postgres`, and NATS code in `internal/adapters`, as described in the platform [development guide](https://github.com/Sanki-funky/platform/blob/main/docs/development.md).
+
+Requests to the business endpoints carry the tenant in the `X-Tenant-ID` header (a UUID) until
+Keycloak is in place. Errors use the problem details format (RFC 9457):
+`{"title": "Bad Request", "status": 400, "detail": "..."}`.
 
 ## Tests
 
 ```sh
 go test ./...
 ```
+
+The database tests in `internal/adapters/postgres` need a real Postgres and are skipped without one.
+With the container from [Running](#running) started:
+
+```sh
+TEST_DATABASE_URL=postgres://sales:sales@localhost:5434/sales_db?sslmode=disable go test ./...
+```
+
+Each test creates its own empty database on that server and drops it at the end, so the data in
+`sales_db` is never touched.
