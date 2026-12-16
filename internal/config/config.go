@@ -22,6 +22,13 @@ const DefaultPort = 8082
 // DefaultDatabaseURL points at the local Postgres container from the README.
 const DefaultDatabaseURL = "postgres://sales:sales@localhost:5434/sales_db?sslmode=disable"
 
+// DefaultCatalogURL is catalog-service running locally with go run. In
+// Kubernetes it's the catalog Service, such as http://catalog:8080.
+const DefaultCatalogURL = "http://localhost:8080"
+
+// DefaultNATSURL points at a local NATS server with JetStream, as in the README.
+const DefaultNATSURL = "nats://localhost:4222"
+
 // Config holds every setting the service reads at startup.
 type Config struct {
 	// Port is the HTTP port for the API, health checks and metrics. PORT, default DefaultPort.
@@ -34,6 +41,16 @@ type Config struct {
 	// DatabaseURL is the PostgreSQL connection URL. It holds the password, so
 	// it's never logged. DATABASE_URL, default DefaultDatabaseURL.
 	DatabaseURL string
+	// NATSURL is the NATS server the outbox relay publishes events to. It
+	// may hold credentials, so it's never logged. NATS_URL, default
+	// DefaultNATSURL.
+	NATSURL string
+	// CatalogURL is catalog-service's base URL, which sales asks for each
+	// product's price and recipe version. CATALOG_URL, default DefaultCatalogURL.
+	CatalogURL string
+	// CatalogTimeout is how long one sale waits for catalog before giving up
+	// with 503. CATALOG_TIMEOUT, default 2s.
+	CatalogTimeout time.Duration
 }
 
 // Load reads the configuration from the process environment.
@@ -51,6 +68,9 @@ func FromLookup(lookup func(string) (string, bool)) (Config, error) {
 		LogLevel:        read(&r, "LOG_LEVEL", slog.LevelInfo, parseLevel),
 		ShutdownTimeout: read(&r, "SHUTDOWN_TIMEOUT", 10*time.Second, parsePositiveDuration),
 		DatabaseURL:     readSecret(&r, "DATABASE_URL", DefaultDatabaseURL, parseDatabaseURL),
+		NATSURL:         readSecret(&r, "NATS_URL", DefaultNATSURL, parseNATSURL),
+		CatalogURL:      read(&r, "CATALOG_URL", DefaultCatalogURL, parseCatalogURL),
+		CatalogTimeout:  read(&r, "CATALOG_TIMEOUT", 2*time.Second, parsePositiveDuration),
 	}
 	return cfg, errors.Join(r.errs...)
 }
@@ -119,6 +139,30 @@ func parseDatabaseURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "" {
 		return "", errors.New("must be a URL such as postgres://user:password@host:5432/database")
+	}
+	return raw, nil
+}
+
+// parseNATSURL accepts nats://, tls://, ws:// and wss:// URLs with a host.
+// The error never includes the URL, because it may contain credentials.
+func parseNATSURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", errors.New("must be a URL such as nats://host:4222")
+	}
+	switch u.Scheme {
+	case "nats", "tls", "ws", "wss":
+		return raw, nil
+	}
+	return "", errors.New("must be a URL such as nats://host:4222")
+}
+
+// parseCatalogURL accepts http:// and https:// URLs with a host, such as
+// http://catalog:8080.
+func parseCatalogURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", errors.New("must be a URL such as http://catalog:8080")
 	}
 	return raw, nil
 }

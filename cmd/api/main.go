@@ -12,10 +12,14 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
+	"github.com/Sanki-funky/sales-service/internal/adapters/catalog"
+	natsadapter "github.com/Sanki-funky/sales-service/internal/adapters/nats"
 	"github.com/Sanki-funky/sales-service/internal/adapters/postgres"
 	"github.com/Sanki-funky/sales-service/internal/config"
+	"github.com/Sanki-funky/sales-service/internal/usecase"
 	"github.com/Sanki-funky/sales-service/internal/web/httpapi"
 	"github.com/Sanki-funky/sales-service/migrations"
 )
@@ -73,14 +77,42 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	db := pool.Config().ConnConfig
 	logger.Info("database configured", slog.String("host", db.Host), slog.String("database", db.Database))
 
+	// NATS isn't a readiness check on purpose: the till must keep recording
+	// sales while NATS is down. Their events wait in the outbox meanwhile.
+	nc, err := natsadapter.Connect(cfg.NATSURL, logger)
+	if err != nil {
+		return fmt.Errorf("nats: %w", err)
+	}
+	defer nc.Close()
+	publisher, err := natsadapter.NewPublisher(nc)
+	if err != nil {
+		return err
+	}
+	relay := usecase.NewRelay(postgres.NewOutboxRepository(pool), publisher, logger)
+
+	// Sales asks catalog for each product's price and recipe version.
+	logger.Info("catalog configured", slog.String("url", cfg.CatalogURL), slog.Duration("timeout", cfg.CatalogTimeout))
+	catalogClient := catalog.NewClient(cfg.CatalogURL, cfg.CatalogTimeout)
+	sales := usecase.NewSales(postgres.NewSaleRepository(pool), catalogClient)
+
 	readiness := httpapi.NewReadiness(httpapi.Check{Name: "database", Run: pool.Ping})
 	metrics := httpapi.NewMetrics()
-	router := httpapi.NewRouter(logger, readiness, metrics)
+	router := httpapi.NewRouter(logger, readiness, metrics, sales)
 	server := httpapi.NewServer(router, logger)
 
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {
 		return err
 	}
+
+	// The relay runs next to the HTTP server and stops after it.
+	relayCtx, stopRelay := context.WithCancel(ctx)
+	var relayDone sync.WaitGroup
+	relayDone.Go(func() { relay.Run(relayCtx) })
+	defer func() {
+		stopRelay()
+		relayDone.Wait()
+	}()
+
 	return httpapi.Serve(ctx, server, listener, readiness, cfg.ShutdownTimeout, logger)
 }
