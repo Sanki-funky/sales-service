@@ -19,7 +19,15 @@ func TestDefaultsWhenNothingIsSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	want := Config{Port: DefaultPort, LogLevel: slog.LevelInfo, ShutdownTimeout: 10 * time.Second}
+	want := Config{
+		Port:            DefaultPort,
+		LogLevel:        slog.LevelInfo,
+		ShutdownTimeout: 10 * time.Second,
+		DatabaseURL:     DefaultDatabaseURL,
+		NATSURL:         DefaultNATSURL,
+		CatalogURL:      DefaultCatalogURL,
+		CatalogTimeout:  2 * time.Second,
+	}
 	if cfg != want {
 		t.Errorf("config = %+v, want %+v", cfg, want)
 	}
@@ -30,11 +38,23 @@ func TestReadsValuesFromEnvironment(t *testing.T) {
 		"PORT":             "9090",
 		"LOG_LEVEL":        "DEBUG",
 		"SHUTDOWN_TIMEOUT": "30s",
+		"DATABASE_URL":     "postgresql://app:pw@sales-db:5432/sales_db",
+		"NATS_URL":         "nats://nats:4222",
+		"CATALOG_URL":      "http://catalog:8080",
+		"CATALOG_TIMEOUT":  "5s",
 	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	want := Config{Port: 9090, LogLevel: slog.LevelDebug, ShutdownTimeout: 30 * time.Second}
+	want := Config{
+		Port:            9090,
+		LogLevel:        slog.LevelDebug,
+		ShutdownTimeout: 30 * time.Second,
+		DatabaseURL:     "postgresql://app:pw@sales-db:5432/sales_db",
+		NATSURL:         "nats://nats:4222",
+		CatalogURL:      "http://catalog:8080",
+		CatalogTimeout:  5 * time.Second,
+	}
 	if cfg != want {
 		t.Errorf("config = %+v, want %+v", cfg, want)
 	}
@@ -52,11 +72,15 @@ func TestReportsEveryInvalidValue(t *testing.T) {
 		"PORT":             "80a",
 		"LOG_LEVEL":        "loud",
 		"SHUTDOWN_TIMEOUT": "-5s",
+		"DATABASE_URL":     "mysql://localhost/db",
+		"NATS_URL":         "http://localhost:4222",
+		"CATALOG_URL":      "ftp://catalog",
+		"CATALOG_TIMEOUT":  "0s",
 	}))
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	for _, key := range []string{"PORT", "LOG_LEVEL", "SHUTDOWN_TIMEOUT"} {
+	for _, key := range []string{"PORT", "LOG_LEVEL", "SHUTDOWN_TIMEOUT", "DATABASE_URL", "NATS_URL", "CATALOG_URL", "CATALOG_TIMEOUT"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("error %q does not mention %s", err, key)
 		}
@@ -67,6 +91,40 @@ func TestRejectsOutOfRangePort(t *testing.T) {
 	for _, port := range []string{"0", "65536", "-1"} {
 		if _, err := FromLookup(env(map[string]string{"PORT": port})); err == nil {
 			t.Errorf("PORT=%s: expected an error", port)
+		}
+	}
+}
+
+func TestInvalidDatabaseURLErrorHidesThePassword(t *testing.T) {
+	for _, raw := range []string{
+		"postgres://app:s3cret@host:notaport/db", // url.Parse fails and its error repeats the URL
+		"http://app:s3cret@host/db",              // wrong scheme
+		"postgres://app:s3cret@/db",              // no host
+	} {
+		_, err := FromLookup(env(map[string]string{"DATABASE_URL": raw}))
+		if err == nil {
+			t.Errorf("%s: expected an error", raw)
+			continue
+		}
+		if strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("error %q contains the password", err)
+		}
+	}
+}
+
+func TestInvalidNATSURLErrorHidesTheCredentials(t *testing.T) {
+	for _, raw := range []string{
+		"nats://user:s3cret@host:notaport", // url.Parse fails and its error repeats the URL
+		"http://user:s3cret@host:4222",     // wrong scheme
+		"nats://user:s3cret@",              // no host
+	} {
+		_, err := FromLookup(env(map[string]string{"NATS_URL": raw}))
+		if err == nil {
+			t.Errorf("%s: expected an error", raw)
+			continue
+		}
+		if strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("error %q contains the password", err)
 		}
 	}
 }

@@ -11,11 +11,17 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/Sanki-funky/sales-service/internal/usecase"
 )
 
 type testAPI struct {
 	handler   http.Handler
 	readiness *Readiness
+	repo      *memorySaleRepo
+	catalog   *fakeCatalog
 	logs      *bytes.Buffer
 }
 
@@ -23,7 +29,10 @@ func newTestAPI(checks ...Check) testAPI {
 	logs := &bytes.Buffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	readiness := NewReadiness(checks...)
-	return testAPI{NewRouter(logger, readiness, NewMetrics()), readiness, logs}
+	repo := &memorySaleRepo{}
+	catalog := &fakeCatalog{products: map[uuid.UUID]usecase.ProductInfo{}}
+	router := NewRouter(logger, readiness, NewMetrics(), usecase.NewSales(repo, catalog))
+	return testAPI{router, readiness, repo, catalog, logs}
 }
 
 func (api testAPI) do(method, path string) *httptest.ResponseRecorder {

@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Sanki-funky/sales-service/blob/main/api/events/sales.completed.v1.schema.json",
+  "title": "sales.completed, schema version 1",
+  "description": "A sale was recorded at the till. Published by sales-service on the NATS JetStream subject sales.completed. Consumers ignore fields they don't know, so adding an optional field keeps schemaVersion 1.",
+  "type": "object",
+  "required": ["eventId", "eventType", "schemaVersion", "occurredAt", "tenantId", "locationId", "saleId", "lines"],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique per event, and the same on every redelivery. Also sent as the Nats-Msg-Id header. Consumers use it to process each event only once."
+    },
+    "eventType": {
+      "const": "sales.completed"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the sale was recorded, which is the sale's createdAt. Not when the event was published."
+    },
+    "tenantId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "locationId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The bar or café whose stock the sale uses."
+    },
+    "saleId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Each product at most once.",
+      "items": {
+        "type": "object",
+        "required": ["productId", "quantity", "recipeVersion", "unitPriceCents"],
+        "properties": {
+          "productId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "recipeVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The catalog recipe version that applied when the product was sold. Inventory deducts the ingredients of exactly this version."
+          },
+          "unitPriceCents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The menu price when it was sold, in cents. For reporting."
+          }
+        }
+      }
+    }
+  }
+}
