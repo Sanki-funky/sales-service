@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -147,9 +146,6 @@ func TestSalesMigrationsRollBackAndReapply(t *testing.T) {
 	db := stdlib.OpenDB(*connConfig)
 	defer db.Close()
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS, goose.WithDisableGlobalRegistry(true))
-	if errors.Is(err, goose.ErrNoMigrations) {
-		t.Skip("migrations/ has no migrations yet")
-	}
 	if err != nil {
 		t.Fatal(err)
 	}

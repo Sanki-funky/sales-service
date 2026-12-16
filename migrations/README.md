@@ -12,22 +12,22 @@ go run ./cmd/api migrate
 ## Adding one
 
 Name the file `<version>_<what it does>.sql`, with the next free five-digit version, for example
-`00002_create_outbox.sql`. Each file has an up part and a down part that undoes it:
+`00003_add_sale_notes.sql`. Each file has an up part and a down part that undoes it:
 
 ```sql
 -- +goose Up
-CREATE TABLE sales (
-    id          UUID PRIMARY KEY,
-    tenant_id   UUID NOT NULL,
-    location_id UUID NOT NULL
+CREATE TABLE sale_notes (
+    sale_id   UUID NOT NULL REFERENCES sales (id),
+    tenant_id UUID NOT NULL,
+    note      TEXT NOT NULL
 );
-CREATE INDEX sales_tenant_id_idx ON sales (tenant_id);
+CREATE INDEX sale_notes_tenant_id_idx ON sale_notes (tenant_id);
 
 -- +goose Down
-DROP TABLE sales;
+DROP TABLE sale_notes;
 ```
 
-The tests apply every migration, roll them all back and apply them again, so a broken down part fails CI.
+[00001_create_sales.sql](00001_create_sales.sql) is a real example. The tests apply every migration, roll them all back and apply them again, so a broken down part fails CI.
 
 Rules:
 

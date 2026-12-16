@@ -7,9 +7,5 @@ import "embed"
 
 // FS holds the migrations: the files named like 00001_create_sales.sql.
 //
-// There are no migrations yet, and a //go:embed pattern that matches nothing
-// doesn't compile, so for now it embeds only README.md, which goose ignores.
-// Change the pattern to *.sql together with the first migration.
-//
-//go:embed README.md
+//go:embed *.sql
 var FS embed.FS

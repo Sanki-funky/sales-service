@@ -85,6 +85,7 @@ Every request is logged with its method, path, route, status and duration. Healt
 ```text
 cmd/api/                    main: config, logger, wiring, signal handling, the migrate command
 internal/config/            environment variables -> Config
+internal/domain/            Sale, its lines and the sales.completed event, with their rules
 internal/tenant/            the current request's tenant, carried in its context
 internal/adapters/postgres/ connection pool and migration runner
 internal/web/httpapi/       routes, tenant header, problem responses, health, metrics, server lifecycle
@@ -92,7 +93,7 @@ migrations/                 SQL schema changes, embedded in the binary (see its 
 api/                        contracts: openapi.yaml for REST, events/ for the NATS events
 ```
 
-Business code will go in `internal/domain` and `internal/usecase`, repositories in `internal/adapters/postgres`, and NATS code in `internal/adapters`, as described in the platform [development guide](https://github.com/Sanki-funky/platform/blob/main/docs/development.md).
+Use cases will go in `internal/usecase`, repositories in `internal/adapters/postgres`, and NATS code in `internal/adapters`, as described in the platform [development guide](https://github.com/Sanki-funky/platform/blob/main/docs/development.md).
 
 Requests to the business endpoints carry the tenant in the `X-Tenant-ID` header (a UUID) until
 Keycloak is in place. Errors use the problem details format (RFC 9457):
